@@ -1,7 +1,6 @@
-// baby.js - UPDATED VERSION WITH SKELETON LOADING AND BACKEND WISHLIST SYNC
+// baby.js - UPDATED VERSION WITH SKELETON LOADING AND BACKEND WISHLIST SYNC (NOW EXACTLY LIKE REF)
 (function() {
   'use strict';
- 
   if (window.babyFinal) return;
   window.babyFinal = true;
 
@@ -12,7 +11,24 @@
   const API_BASE_URL = 'http://localhost:8083/api/mb/products';
   const WISHLIST_API_BASE = "http://localhost:8083/api/wishlist";
   const IMAGE_BASE = "http://localhost:8083";
-  const CURRENT_USER_ID = 1; // Change if you implement login
+
+  // Dynamic user ID from session/local storage (exactly like ref)
+  function getCurrentUserId() {
+    try {
+      const userData = sessionStorage.getItem('currentUser') || localStorage.getItem('currentUser');
+      if (!userData) return null;
+      const user = JSON.parse(userData);
+      const id = user.userId || user.id || user.userID;
+      return id ? Number(id) : null;
+    } catch (error) {
+      console.error('Error reading currentUser:', error);
+      return null;
+    }
+  }
+
+  console.log("====getCurrentUserId function returns :", getCurrentUserId());
+  const CURRENT_USER_ID = getCurrentUserId();
+  let wishlist = []; // Simple array of { productId } — synced with backend
 
   const $ = id => document.getElementById(id);
 
@@ -33,8 +49,8 @@
     return 0;
   };
 
-  // ==================== WISHLIST BACKEND SYNC (EXACTLY LIKE REF CODE) ====================
-  async function addToWishlistBackend(productId, productType = "MOTHER") {
+  // ==================== WISHLIST BACKEND SYNC (NOW EXACTLY LIKE REF) ====================
+  async function addToWishlistBackend(productId) {
     try {
       const response = await fetch(`${WISHLIST_API_BASE}/add-wishlist-items`, {
         method: "POST",
@@ -42,24 +58,20 @@
         body: JSON.stringify({
           userId: CURRENT_USER_ID,
           productId: productId,
-          productType: productType
+          productType: "MOTHER"
         })
       });
       if (response.ok) {
-        const data = await response.json();
-        console.log("✅ Backend: Added/Updated in wishlist", data);
-        return data;
-      } else {
-        const err = await response.text();
-        console.warn("⚠️ Backend add wishlist failed:", err);
+        console.log("Backend: Added to wishlist");
+        return true;
       }
     } catch (err) {
-      console.error("❌ Error calling add wishlist backend:", err);
+      console.error("Error adding to wishlist backend:", err);
     }
-    return null;
+    return false;
   }
 
-  async function removeFromWishlistBackend(productId, productType = "MOTHER") {
+  async function removeFromWishlistBackend(productId) {
     try {
       const response = await fetch(`${WISHLIST_API_BASE}/remove-wishlist-items`, {
         method: "POST",
@@ -67,52 +79,41 @@
         body: JSON.stringify({
           userId: CURRENT_USER_ID,
           productId: productId,
-          productType: productType
+          productType: "MOTHER"
         })
       });
       if (response.ok) {
-        console.log("✅ Backend: Removed from wishlist");
+        console.log("Backend: Removed from wishlist");
         return true;
-      } else {
-        console.warn("⚠️ Backend remove failed");
       }
     } catch (err) {
-      console.error("❌ Error calling remove wishlist backend:", err);
+      console.error("Error removing from wishlist backend:", err);
     }
     return false;
   }
 
   async function loadWishlistFromBackend() {
+    if (!CURRENT_USER_ID) {
+      console.log("No user logged in, skipping wishlist load");
+      return;
+    }
     try {
       const response = await fetch(`${WISHLIST_API_BASE}/get-wishlist-items?userId=${CURRENT_USER_ID}`);
       if (response.ok) {
         const backendItems = await response.json();
-        console.log("✅ Loaded wishlist from backend:", backendItems.length, "items");
-        
-        const wishlist = [];
-        backendItems.forEach(item => {
-          wishlist.push({
-            id: item.productId,
-            name: item.title || "Product",
-            price: item.price?.[0] || 0,
-            originalPrice: item.originalPrice?.[0] || null,
-            image: `${IMAGE_BASE}/api/mb/products/${item.productId}/image`,
-            productType: item.productType || "MOTHER"
-          });
-        });
-        
-        // Sync with localStorage for UI consistency
-        localStorage.setItem('wishlist', JSON.stringify(wishlist));
+        console.log("Loaded wishlist from backend:", backendItems.length, "items");
+        wishlist = backendItems.map(item => ({
+          productId: item.productId || item.id
+        }));
         updateHeaderCounts();
-        render(); // Re-render to update heart icons
+        render(); // Refresh heart icons
       }
     } catch (err) {
-      console.error("❌ Failed to load wishlist from backend:", err);
+      console.error("Failed to load wishlist from backend:", err);
     }
   }
 
   function updateHeaderCounts() {
-    const wishlist = JSON.parse(localStorage.getItem('wishlist') || '[]');
     const cart = JSON.parse(localStorage.getItem('cart') || '[]');
     const cartTotal = cart.reduce((sum, item) => sum + (item.quantity || 1), 0);
 
@@ -133,43 +134,29 @@
     });
   }
 
-  // Global wishlist toggle function (called from heart button)
+  // Global wishlist toggle function (exactly like ref behavior)
   window.addToWishlist = async (id) => {
-    const product = products.find(p => p.id === id);
-    if (!product) return;
-
-    let wishlist = JSON.parse(localStorage.getItem('wishlist') || '[]');
-    const exists = wishlist.some(item => item.id === id);
-
-    if (exists) {
-      const success = await removeFromWishlistBackend(id, "MOTHER");
+    const index = wishlist.findIndex(item => item.productId === id);
+    if (index === -1) {
+      // Add
+      const success = await addToWishlistBackend(id);
       if (success) {
-        wishlist = wishlist.filter(item => item.id !== id);
-        localStorage.setItem('wishlist', JSON.stringify(wishlist));
-        showToast("Removed from wishlist");
-      }
-    } else {
-      const result = await addToWishlistBackend(id, "MOTHER");
-      if (result) {
-        wishlist.push({
-          id: product.id,
-          name: product.title,
-          price: product.price,
-          originalPrice: product.originalPrice || null,
-          image: product.mainImageUrl,
-          productType: "MOTHER"
-        });
-        localStorage.setItem('wishlist', JSON.stringify(wishlist));
+        wishlist.push({ productId: id });
         showToast("Added to wishlist");
       }
+    } else {
+      // Remove
+      const success = await removeFromWishlistBackend(id);
+      if (success) {
+        wishlist.splice(index, 1);
+        showToast("Removed from wishlist");
+      }
     }
-
     updateHeaderCounts();
-    render(); // Re-render to update all heart icons
+    render(); // Re-render to instantly update all heart icons
   };
 
   // ==================== ORIGINAL CODE BELOW (UNCHANGED) ====================
-
   // Function to create skeleton loading cards
   const createSkeletonCards = (count) => {
     let skeletonHTML = '';
@@ -197,21 +184,21 @@
       $("resultsCount").textContent = 'Loading products...';
       console.log('Fetching products from:', `${API_BASE_URL}/get-all`);
       const response = await fetch(`${API_BASE_URL}/get-all`);
-     
+    
       if (!response.ok) {
         console.error('API Response not OK:', response.status, response.statusText);
         throw new Error(`HTTP error! status: ${response.status}`);
       }
-     
+    
       const apiProducts = await response.json();
       console.log('Received products:', apiProducts.length);
-     
+    
       // Transform API response to match our frontend format
       products = apiProducts.map(p => {
         const displayPrice = getDisplayPrice(p.price);
         const displayOriginalPrice = getDisplayPrice(p.originalPrice);
         const discount = calculateDiscount(p.price, p.originalPrice) || p.discount || 0;
-       
+      
         let category = 'all';
         if (p.category) {
           const cat = p.category.toLowerCase();
@@ -220,7 +207,7 @@
           else if (cat.includes('feed') || cat.includes('nutrition')) category = 'nutrition-feeding';
           else if (cat.includes('gift') || cat.includes('hamper')) category = 'gift-hampers';
         }
-       
+      
         return {
           id: p.id,
           title: p.title || 'No Title',
@@ -245,10 +232,10 @@
       filteredProducts = [...products];
       render();
       console.log(`Loaded ${products.length} products from backend`);
-     
+    
       // Load wishlist from backend after products are ready
       await loadWishlistFromBackend();
-     
+    
     } catch (error) {
       console.error('Error loading products:', error);
       $("productsGrid").innerHTML = `
@@ -285,7 +272,7 @@
       $("pagination").innerHTML = '';
       return;
     }
-    const wishlist = JSON.parse(localStorage.getItem('wishlist') || '[]');
+
     grid.innerHTML = items.map(p => {
       const rating = p.rating || 0;
       const fullStars = Math.floor(rating);
@@ -295,7 +282,7 @@
       if (hasHalfStar) starsHTML += '<i class="fas fa-star-half-alt text-yellow-400"></i>';
       for (let i = fullStars + (hasHalfStar ? 1 : 0); i < 5; i++) starsHTML += '<i class="far fa-star text-yellow-400"></i>';
 
-      const isWishlisted = wishlist.some(w => w.id === p.id);
+      const isWishlisted = wishlist.some(w => w.productId === p.id);
 
       return `
         <div class="product-card bg-white rounded-lg shadow-lg overflow-hidden transition-all duration-300 cursor-pointer ${!p.inStock ? 'opacity-60 grayscale' : ''}"
@@ -304,17 +291,17 @@
             <img src="${p.mainImageUrl}" alt="${p.title}"
                  class="w-full h-full object-contain p-5 transition-transform duration-500 hover:scale-110"
                  onerror="this.src='https://via.placeholder.com/400x400/cccccc/ffffff?text=No+Image'">
-           
+          
             ${p.inStock ?
               `<div class="absolute top-2 left-2 bg-green-600 text-white text-xs font-bold px-2 py-1 rounded">In Stock</div>` :
               `<div class="absolute top-2 left-2 bg-red-600 text-white text-xs font-bold px-2 py-1 rounded">Out of Stock</div>`
             }
-           
+          
             ${p.discount > 0 ?
               `<div class="absolute top-2 right-2 bg-red-600 text-white text-xs font-bold px-2 py-1 rounded">${p.discount}% OFF</div>` : ''
             }
           </div>
-         
+        
           <button
             class="absolute top-3 left-64 bg-white/90 backdrop-blur hover:bg-white p-3 rounded-full shadow-lg transition-all duration-300 z-10"
             onclick="event.stopPropagation(); window.addToWishlist(${p.id});
@@ -324,7 +311,7 @@
                      this.querySelector('i').classList.toggle('text-red-600');">
             <i class="far fa-heart text-xl ${isWishlisted ? 'fas text-red-600' : 'text-gray-600'}"></i>
           </button>
-         
+        
           <div class="p-3">
             <p class="text-xs text-gray-500 uppercase font-medium truncate">${p.brand || 'Brand'}</p>
             <h3 class="text-sm font-medium text-gray-800 line-clamp-2 mt-1">${p.title}</h3>
@@ -334,14 +321,14 @@
                 <span class="text-sm text-gray-500 line-through">₹${p.originalPrice.toLocaleString()}</span>
               ` : ''}
             </div>
-           
+          
             <div class="mt-2 flex items-center">
               <div class="text-yellow-400 text-sm">
                 ${starsHTML}
               </div>
               <span class="text-xs text-gray-500 ml-2">(${p.reviewCount || 0})</span>
             </div>
-           
+          
             <button class="mt-4 w-full bg-[#239BA7] hover:bg-[#00809D] text-white font-bold py-3 rounded-xl transition"
                     onclick="event.stopPropagation(); window.openProductDetails(${p.id})">
               View Details
@@ -350,9 +337,10 @@
         </div>
       `;
     }).join('');
+
     $("resultsCount").textContent =
       `Showing ${start + 1}–${Math.min(start + itemsPerPage, filteredProducts.length)} of ${filteredProducts.length} products`;
-   
+  
     renderPagination();
   };
 
@@ -362,7 +350,7 @@
     if (totalPages <= 1) { pag.innerHTML = ''; return; }
     let html = '';
     if (currentPage > 1) html += `<button class="px-4 py-2 bg-white rounded-lg font-bold text-pink-600" onclick="window.changePage(${currentPage-1})">← Prev</button>`;
-   
+  
     for (let i = 1; i <= totalPages; i++) {
       if (i === 1 || i === totalPages || (i >= currentPage - 1 && i <= currentPage + 1)) {
         html += `<button class="px-4 py-2 ${i === currentPage ? 'bg-pink-600 text-white' : 'bg-white text-pink-600'} rounded-lg font-bold" onclick="window.changePage(${i})">${i}</button>`;
@@ -371,7 +359,7 @@
       }
     }
     if (currentPage < totalPages) html += `<button class="px-4 py-2 bg-white rounded-lg font-bold text-pink-600" onclick="window.changePage(${currentPage+1})">Next →</button>`;
-   
+  
     pag.innerHTML = html;
   };
 
@@ -526,17 +514,17 @@
     try {
       console.log('Opening product details for ID:', id);
       const response = await fetch(`${API_BASE_URL}/${id}`);
-     
+    
       if (!response.ok) {
         if (response.status === 404) {
           throw new Error('Product not found');
         }
         throw new Error(`HTTP error! status: ${response.status}`);
       }
-     
+    
       const product = await response.json();
       console.log('Product data received:', product);
-     
+    
       const transformedProduct = {
         id: product.id,
         title: product.title || 'No Title',
@@ -560,9 +548,9 @@
       };
       sessionStorage.setItem('currentProduct', JSON.stringify(transformedProduct));
       sessionStorage.setItem('allProducts', JSON.stringify(products));
-     
+    
       window.location.href = 'baby-product-details.html';
-     
+    
     } catch (error) {
       console.error('Error loading product details:', error);
       alert('Failed to load product details. Please try again.');
@@ -574,7 +562,7 @@
     const product = products.find(p => p.id === id);
     if (!product) return;
     let cart = JSON.parse(localStorage.getItem('cart') || '[]');
-   
+  
     const existing = cart.find(item => item.id === id);
     if (existing) {
       existing.quantity += 1;

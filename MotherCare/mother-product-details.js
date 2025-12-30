@@ -2,13 +2,28 @@
 let currentProduct = null;
 let quantity = 1;
 let selectedVariant = null;
-let currentUserId = 1;
+
+// Dynamic user ID (exactly like ref code)
+function getCurrentUserId() {
+  try {
+    const userData = sessionStorage.getItem('currentUser') || localStorage.getItem('currentUser');
+    if (!userData) return null;
+    const user = JSON.parse(userData);
+    const id = user.userId || user.id || user.userID;
+    return id ? Number(id) : null;
+  } catch (error) {
+    console.error('Error reading currentUser:', error);
+    return null;
+  }
+}
+
+console.log("getCurrentUserId function returns :", getCurrentUserId());
+const CURRENT_USER_ID = getCurrentUserId(); // Exactly like ref code
 
 const API_BASE = "http://localhost:8083/api/mb/products";
 const IMAGE_BASE = "http://localhost:8083";
 const CART_API_BASE = "http://localhost:8083/api/cart";
 const WISHLIST_API_BASE = "http://localhost:8083/api/wishlist";
-
 const selectedId = localStorage.getItem("selectedProductId");
 
 // ====================== HELPER FUNCTIONS ======================
@@ -20,7 +35,6 @@ async function getValidUserId() {
             'http://localhost:8083/api/users/all',
             'http://localhost:8083/api/users/list'
         ];
-
         for (const endpoint of endpoints) {
             try {
                 const response = await fetch(endpoint);
@@ -33,7 +47,6 @@ async function getValidUserId() {
             } catch (e) { console.log(`Endpoint ${endpoint} not available`); }
         }
     } catch (error) { console.log("Could not fetch users:", error); }
-
     const testIds = [1, 100, 1000, 1001, 10000];
     for (const testId of testIds) {
         try {
@@ -63,7 +76,6 @@ function updatePriceDisplay() {
     const currentPriceEl = document.getElementById('current-price');
     const originalPriceEl = document.getElementById('original-price');
     const discountBadgeEl = document.getElementById('discount-badge');
-
     if (currentPriceEl) currentPriceEl.textContent = `₹${selectedVariant.price.toLocaleString()}`;
     if (originalPriceEl) {
         originalPriceEl.textContent = selectedVariant.originalPrice ? `₹${selectedVariant.originalPrice.toLocaleString()}` : '';
@@ -85,7 +97,6 @@ function selectSize(btn, variant) {
     btn.classList.add('selected');
     selectedVariant = variant;
     updatePriceDisplay();
-
     const cartBtn = document.getElementById('addToCartBtn');
     if (cartBtn) {
         cartBtn.disabled = false;
@@ -179,27 +190,21 @@ async function loadProductFromBackend(productId) {
 async function loadRelatedProducts() {
     const container = document.getElementById('relatedProductsContainer');
     if (!container) return;
-
     container.innerHTML = '<div class="text-center py-8 w-full"><i class="fas fa-spinner fa-spin text-3xl text-pink-600"></i><p class="mt-2 text-gray-600">Loading related products...</p></div>';
-
     try {
         if (!currentProduct || !currentProduct.subCategory) {
             container.innerHTML = '<div class="text-center text-gray-500 py-8 w-full"><p class="text-lg">No subcategory found</p></div>';
             return;
         }
-
         const subCategory = encodeURIComponent(currentProduct.subCategory.trim());
         const response = await fetch(`${API_BASE}/sub-category/${subCategory}`);
         if (!response.ok) throw new Error("Failed to fetch related products");
-
         const products = await response.json();
         const related = products.filter(p => p.id !== currentProduct.id).slice(0, 6);
-
         if (related.length === 0) {
             container.innerHTML = '<div class="text-center text-gray-500 py-8 w-full"><p class="text-lg">No related products found</p></div>';
             return;
         }
-
         container.innerHTML = '';
         related.forEach(product => {
             const price = product.price?.[0] || 0;
@@ -207,7 +212,6 @@ async function loadRelatedProducts() {
             const discount = product.discount || (originalPrice && originalPrice > price
                 ? Math.round(((originalPrice - price) / originalPrice) * 100)
                 : 0);
-
             const card = document.createElement('div');
             card.className = 'related-product-card bg-white rounded-xl shadow-md overflow-hidden cursor-pointer';
             card.innerHTML = `
@@ -235,20 +239,17 @@ async function loadRelatedProducts() {
                 </button>
             `;
             container.appendChild(card);
-
             card.onclick = (e) => {
                 if (e.target.closest('.wishlist-btn') || e.target.closest('.view-details-button')) return;
                 navigateToProduct(product.id);
             };
         });
-
         document.querySelectorAll('.view-details-button').forEach(btn => {
             btn.onclick = (e) => {
                 e.stopPropagation();
                 navigateToProduct(btn.getAttribute('data-id'));
             };
         });
-
         document.querySelectorAll('.wishlist-btn').forEach(btn => {
             btn.onclick = async (e) => {
                 e.stopPropagation();
@@ -257,83 +258,131 @@ async function loadRelatedProducts() {
                 if (product) await toggleProductWishlistBackend(product, btn);
             };
         });
-
     } catch (error) {
         console.error('Error loading related products:', error);
         container.innerHTML = `<div class="text-center text-red-500 py-8 w-full"><p>Failed to load related products</p></div>`;
     }
 }
 
-// Wishlist Backend
-async function addToWishlistBackend(product) {
+// =============== WISHLIST BACKEND SYNC (NOW EXACTLY LIKE REF) ===============
+async function addToWishlistBackend(productId) {
+    if (!CURRENT_USER_ID) {
+        console.log("No user logged in – cannot add to backend wishlist");
+        return false;
+    }
     try {
         const response = await fetch(`${WISHLIST_API_BASE}/add-wishlist-items`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                userId: currentUserId,
-                productId: product.id,
+                userId: CURRENT_USER_ID,
+                productId: productId,
                 productType: "MOTHER"
             })
         });
-        return response.ok;
-    } catch (err) { console.error(err); return false; }
+        if (response.ok) {
+            console.log("Backend: Added to wishlist");
+            return true;
+        }
+    } catch (err) {
+        console.error("Error adding to wishlist backend:", err);
+    }
+    return false;
 }
 
-async function removeFromWishlistBackend(product) {
+async function removeFromWishlistBackend(productId) {
+    if (!CURRENT_USER_ID) {
+        console.log("No user logged in – cannot remove from backend wishlist");
+        return false;
+    }
     try {
         const response = await fetch(`${WISHLIST_API_BASE}/remove-wishlist-items`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                userId: currentUserId,
-                productId: product.id
+                userId: CURRENT_USER_ID,
+                productId: productId,
+                productType: "MOTHER"
             })
         });
-        return response.ok;
-    } catch (err) { console.error(err); return false; }
-}
-
-async function isInWishlistBackend(productId) {
-    try {
-        const response = await fetch(`${WISHLIST_API_BASE}/get-wishlist-items?userId=${currentUserId}`);
-        if (!response.ok) return false;
-        const items = await response.json();
-        return items.some(item => item.productId == productId && item.productType === "MOTHER");
-    } catch (err) { return false; }
-}
-
-async function toggleProductWishlistBackend(product, btn) {
-    const icon = btn.querySelector('i');
-    const isFilled = icon.classList.contains('fas');
-    const success = isFilled ? await removeFromWishlistBackend(product) : await addToWishlistBackend(product);
-    if (success) {
-        icon.className = isFilled ? "far fa-heart text-pink-600" : "fas fa-heart text-pink-600";
-        showToast(isFilled ? "Removed from Wishlist" : "Added to Wishlist");
-        updateLocalWishlistSync(product, !isFilled);
-        updateWishlistCount();
+        if (response.ok) {
+            console.log("Backend: Removed from wishlist");
+            return true;
+        }
+    } catch (err) {
+        console.error("Error removing from wishlist backend:", err);
     }
+    return false;
 }
 
 async function toggleWishlist() {
     if (!currentProduct) return;
+
+    if (!CURRENT_USER_ID) {
+        showToast("Please log in to add to wishlist");
+        return;
+    }
+
     const icon = document.querySelector("#addToWishlistBtn i");
-    const isFilled = icon.classList.contains("fas");
-    const success = isFilled ? await removeFromWishlistBackend(currentProduct) : await addToWishlistBackend(currentProduct);
-    if (success) {
-        icon.className = isFilled ? "far fa-heart" : "fas fa-heart text-pink-600";
-        showToast(isFilled ? "Removed from Wishlist" : "Added to Wishlist");
-        updateLocalWishlistSync(currentProduct, !isFilled);
-        updateWishlistCount();
+    const isAdded = icon.classList.contains("fas");
+
+    if (isAdded) {
+        // Remove
+        const success = await removeFromWishlistBackend(currentProduct.id);
+        if (success) {
+            icon.className = "far fa-heart";
+            showToast("Removed from Wishlist");
+            updateLocalWishlistSync(currentProduct, false);
+            updateWishlistCount();
+        } else {
+            showToast("Failed to remove from wishlist");
+        }
+    } else {
+        // Add
+        const success = await addToWishlistBackend(currentProduct.id);
+        if (success) {
+            icon.className = "fas fa-heart text-pink-600";
+            showToast("Added to Wishlist");
+            updateLocalWishlistSync(currentProduct, true);
+            updateWishlistCount();
+        } else {
+            showToast("Failed to add to wishlist");
+        }
+    }
+}
+
+async function toggleProductWishlistBackend(product, btn) {
+    if (!CURRENT_USER_ID) {
+        showToast("Please log in to add to wishlist");
+        return;
+    }
+
+    const icon = btn.querySelector('i');
+    const isAdded = icon.classList.contains('fas');
+
+    if (isAdded) {
+        const success = await removeFromWishlistBackend(product.id);
+        if (success) {
+            icon.className = "far fa-heart text-pink-600";
+            showToast("Removed from Wishlist");
+            updateLocalWishlistSync(product, false);
+            updateWishlistCount();
+        }
+    } else {
+        const success = await addToWishlistBackend(product.id);
+        if (success) {
+            icon.className = "fas fa-heart text-pink-600";
+            showToast("Added to Wishlist");
+            updateLocalWishlistSync(product, true);
+            updateWishlistCount();
+        }
     }
 }
 
 async function addToCart() {
     if (!selectedVariant) return showToast("Please select a size");
     if (!currentProduct) return showToast("Product not loaded");
-
     const qty = parseInt(document.getElementById("quantity").textContent);
-
     try {
         const cartData = {
             userId: currentUserId,
@@ -343,13 +392,11 @@ async function addToCart() {
             selectedSize: selectedVariant.size || "",
             productType: "MOTHER"
         };
-
         const response = await fetch(`${CART_API_BASE}/add-cart-items`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(cartData)
         });
-
         if (!response.ok) {
             const text = await response.text();
             if (text.includes("User not found")) {
@@ -363,13 +410,11 @@ async function addToCart() {
                 if (!retry.ok) throw new Error("Retry failed");
             } else throw new Error("Add to cart failed");
         }
-
         updateLocalCart(qty);
         showToast(`Added ${qty} × Size ${selectedVariant.size} to cart`);
         const btn = document.getElementById("addToCartBtn");
         btn.innerHTML = `<i class="fas fa-check mr-3"></i> Go to Bag`;
         btn.onclick = () => window.location.href = "../cart.html";
-
     } catch (error) {
         console.error(error);
         updateLocalCart(qty);
@@ -380,28 +425,21 @@ async function addToCart() {
 // ====================== UI UPDATE ======================
 function updateProductPage() {
     if (!currentProduct) return;
-
     document.getElementById('product-title').textContent = currentProduct.title || 'Product';
     document.getElementById('breadcrumb-name').textContent = currentProduct.title || 'Product';
-
     const mainImg = document.getElementById('mainImage');
     mainImg.src = `${IMAGE_BASE}/api/mb/products/${currentProduct.id}/image`;
     mainImg.onerror = () => mainImg.src = 'https://via.placeholder.com/600x400?text=No+Image';
-
     const desc = Array.isArray(currentProduct.description)
         ? currentProduct.description.join(". ")
         : (currentProduct.description || "Premium quality product for mother care.");
     document.getElementById('product-description').textContent = desc;
-
     document.getElementById('stars-small').innerHTML = getStars(currentProduct.rating || 4.5);
-
     // Sizes & Pricing
     const sizeContainer = document.getElementById('sizeButtons');
     sizeContainer.innerHTML = '';
-
     const basePrice = currentProduct.price?.[0] || 999;
     const baseOriginalPrice = currentProduct.originalPrice?.[0] || null;
-
     let variants = [];
     if (currentProduct.sizes && currentProduct.sizes.length > 0) {
         variants = currentProduct.sizes.map((size, i) => ({
@@ -418,7 +456,6 @@ function updateProductPage() {
             inStock: true
         }));
     }
-
     variants.forEach(variant => {
         const btn = document.createElement('button');
         btn.className = `size-btn ${!variant.inStock ? 'disabled' : ''}`;
@@ -427,11 +464,9 @@ function updateProductPage() {
         if (variant.inStock) btn.onclick = () => selectSize(btn, variant);
         sizeContainer.appendChild(btn);
     });
-
     if (sizeContainer.querySelector('.size-btn:not(.disabled)')) {
         sizeContainer.querySelector('.size-btn:not(.disabled)').click();
     }
-
     // Thumbnails
     const thumbContainer = document.getElementById('thumbnailContainer');
     thumbContainer.innerHTML = '';
@@ -451,7 +486,6 @@ function updateProductPage() {
         };
         thumbContainer.appendChild(img);
     });
-
     // Specifications
     let specs = {};
     if (currentProduct.specifications) {
@@ -469,7 +503,6 @@ function updateProductPage() {
     document.getElementById('specifications-list').innerHTML = Object.entries(specs)
         .map(([k, v], i, arr) => `<div class="flex justify-between py-3 ${i !== arr.length - 1 ? 'border-b' : ''}"><span class="font-medium">${k}</span><span>${v}</span></div>`)
         .join('');
-
     // Features
     if (currentProduct.features && currentProduct.features.length > 0) {
         const descParent = document.querySelector('#product-description').parentElement;
@@ -480,7 +513,6 @@ function updateProductPage() {
             descParent.appendChild(featuresDiv);
         }
     }
-
     loadRelatedProducts();
 }
 
@@ -488,26 +520,38 @@ function updateProductPage() {
 document.addEventListener("DOMContentLoaded", async () => {
     currentUserId = await getValidUserId();
     localStorage.setItem("currentUserId", currentUserId);
-
     if (!selectedId) {
         showToast('No product selected. Redirecting...');
         setTimeout(() => window.location.href = 'mother.html', 2000);
         return;
     }
-
     currentProduct = await loadProductFromBackend(selectedId);
     if (!currentProduct) {
         showToast('Product not found');
         setTimeout(() => window.location.href = 'mother.html', 2000);
         return;
     }
-
     updateProductPage();
 
-    const isWishlisted = await isInWishlistBackend(currentProduct.id);
-    const wishlistIcon = document.querySelector("#addToWishlistBtn i");
-    wishlistIcon.className = isWishlisted ? "fas fa-heart text-pink-600" : "far fa-heart";
-    if (isWishlisted) updateLocalWishlistSync(currentProduct, true);
+    // Update main wishlist button state
+    if (CURRENT_USER_ID) {
+        try {
+            const response = await fetch(`${WISHLIST_API_BASE}/get-wishlist-items?userId=${CURRENT_USER_ID}`);
+            if (response.ok) {
+                const items = await response.json();
+                const isWishlisted = items.some(item => item.productId == currentProduct.id && item.productType === "MOTHER");
+                const wishlistIcon = document.querySelector("#addToWishlistBtn i");
+                wishlistIcon.className = isWishlisted ? "fas fa-heart text-pink-600" : "far fa-heart";
+                if (isWishlisted) updateLocalWishlistSync(currentProduct, true);
+            }
+        } catch (err) {
+            console.error("Failed to load wishlist status:", err);
+        }
+    } else {
+        const wishlistIcon = document.querySelector("#addToWishlistBtn i");
+        wishlistIcon.className = "far fa-heart";
+        document.getElementById("addToWishlistBtn").onclick = () => showToast("Please log in to add to wishlist");
+    }
 
     document.getElementById("increaseQty").onclick = () => {
         quantity++;
@@ -519,10 +563,8 @@ document.addEventListener("DOMContentLoaded", async () => {
             document.getElementById("quantity").textContent = quantity;
         }
     };
-
     document.getElementById("addToCartBtn").onclick = addToCart;
     document.getElementById("addToWishlistBtn").onclick = toggleWishlist;
-
     // Tabs
     document.querySelectorAll('.tab-button').forEach(btn => {
         btn.onclick = () => {
@@ -532,7 +574,6 @@ document.addEventListener("DOMContentLoaded", async () => {
             document.getElementById(btn.dataset.tab + 'Content').classList.remove('hidden');
         };
     });
-
     // Accordions
     document.querySelectorAll('.accordion-header').forEach(h => {
         h.onclick = () => {
@@ -542,7 +583,6 @@ document.addEventListener("DOMContentLoaded", async () => {
             icon.classList.toggle('rotate-180');
         };
     });
-
     updateCartCount();
     updateWishlistCount();
 });
